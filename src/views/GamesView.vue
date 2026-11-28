@@ -2,6 +2,7 @@
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useDecksStore } from '../stores/useDecksStore'
 import { useCardsStore } from '../stores/useCardsStore'
+import WordleGame from '../components/WordleGame.vue'
 
 const decksStore = useDecksStore()
 const cardsStore = useCardsStore()
@@ -10,7 +11,9 @@ const cardsStore = useCardsStore()
 //    'hub' | 'hangman-select' | 'hangman-play' | 'hangman-result'
 //    | 'scramble-select' | 'scramble-play' | 'scramble-result'
 //    | 'speed-select'    | 'speed-play'    | 'speed-result'
+//    | 'wordle'
 const phase = ref('hub')
+const wordleEntry = ref(null)
 const selectedDeckId = ref(null)
 const secretWord = ref('')
 const hangmanCard = ref(null)
@@ -89,6 +92,11 @@ function goHub() {
   clearInterval(speedTimerHandle.value)
   phase.value = 'hub'
   selectedDeckId.value = null
+}
+
+function leaveWordle() {
+  goHub()
+  nextTick(() => wordleEntry.value?.focus())
 }
 
 // ── Hangman SVG parts (cumulative, 1 per wrong guess)
@@ -399,8 +407,19 @@ onBeforeUnmount(() => clearInterval(speedTimerHandle.value))
           </div>
           <span class="game-arrow">›</span>
         </button>
+
+        <button ref="wordleEntry" class="game-card card-surface" type="button" @click="phase = 'wordle'">
+          <div class="game-icon" aria-hidden="true">🟩</div>
+          <div class="game-info">
+            <h2 class="game-title">Wordle</h2>
+            <p class="game-desc text-muted">Guess a word from your deck using clues for each letter!</p>
+          </div>
+          <span class="game-arrow" aria-hidden="true">›</span>
+        </button>
       </div>
     </template>
+
+    <WordleGame v-else-if="phase === 'wordle'" @back="leaveWordle" />
 
     <!-- ═══════════════ HANGMAN – DECK SELECT ═══════════════ -->
     <template v-else-if="phase === 'hangman-select'">
