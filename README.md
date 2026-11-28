@@ -29,10 +29,11 @@ VocabKids lets children (and their parents/teachers) easily build custom word de
   - Definition Quiz (pick the right meaning)
   - Synonym / Antonym Quiz
   - Fill-the-Gap (complete a real example sentence)
-- **Word games** — three fun games to reinforce vocabulary:
+- **Word games** — four fun games to reinforce vocabulary:
   - 🪢 **Hangman** — guess the word letter by letter
   - 🔤 **Word Scramble** — rearrange shuffled letter tiles to spell the word
   - ⚡ **Speed Spell** — read the definition and type the word before time runs out
+  - 🟩 **Wordle** — guess a 3–8 letter word from your deck using feedback on each letter
 - **AI enrichment** — paste a word list and have 17+ AI providers fill in definitions, synonyms, antonyms, inflected forms, and example sentences
 - **Dictionary API** — free fallback enrichment via [dictionaryapi.dev](https://dictionaryapi.dev/) (no key needed)
 - **Text-to-speech** — hear words and sentences read aloud (Web Speech API)
@@ -121,7 +122,7 @@ lingokids-local/
 │   │   ├── ManageView.vue
 │   │   ├── LearnView.vue
 │   │   ├── QuizView.vue
-│   │   ├── GamesView.vue       ← Hangman, Word Scramble, Speed Spell
+│   │   ├── GamesView.vue       ← Hangman, Word Scramble, Speed Spell, Wordle
 │   │   ├── AchievementsView.vue
 │   │   └── SettingsView.vue
 │   ├── components/       # reusable UI components
@@ -213,7 +214,7 @@ Import merges by `id`; newer progress entries win on conflict.
 | `/manage` | Deck & card management, bulk import |
 | `/learn` | Flashcard learning mode |
 | `/quiz` | Quiz flow + results |
-| `/games` | Word games hub (Hangman, Word Scramble, Speed Spell) |
+| `/games` | Word games hub (Hangman, Word Scramble, Speed Spell, Wordle) |
 | `/achievements` | Progress bars & charts |
 | `/settings` | All user preferences |
 

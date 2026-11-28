@@ -84,7 +84,7 @@ VocabKids is a browser-based flashcard app to help kids learn English vocabulary
 
 ### 4.7 Games (`/games`)
 
-A hub page with three standalone word games. Each game has its own deck-select screen, play loop, and result screen. All games share the same card data; no separate state is persisted.
+A hub page with four standalone word games. Each game has its own deck-select screen, play loop, and result screen. All games share the same card data; no separate state is persisted.
 
 #### 🪢 Hangman
 - Pick a random word from the selected deck
@@ -111,6 +111,12 @@ A hub page with three standalone word games. Each game has its own deck-select s
 - Skip: −5s penalty, advance to next word
 - Timer colour-codes green → orange → red; pulses red at ≤ 10s
 - Result screen shows score with emoji rating (🌟 Amazing / 😊 Good job / 💪 Keep practising)
+
+#### 🟩 Wordle
+- The deck picker counts unique playable words and disables decks without any. Playable words contain 3–8 letters from A–Z, ignoring case and surrounding whitespace.
+- Guess a random word from the chosen deck in six tries for 3–5 letters or five tries for 6–8 letters. Guesses need the same length and are not checked against a dictionary.
+- Use a physical or on-screen keyboard. Each tile shows whether a guessed letter is in the right spot, in the wrong spot, or has no match left, with exact matches scored before other copies.
+- After a win or loss, the result shows the answer and a randomly selected nonblank definition for that word in the selected deck, or “No definition available.” if there is none. The definition stays fixed while the result is displayed. Play Again starts a fresh round in the same deck and avoids the last answer when another is available; its result makes a fresh definition selection.
 
 ---
 
@@ -345,7 +351,7 @@ lingokids-local/
 │   │   ├── ManageView.vue
 │   │   ├── LearnView.vue
 │   │   ├── QuizView.vue
-│   │   ├── GamesView.vue         # Hangman, Word Scramble, Speed Spell
+│   │   ├── GamesView.vue         # Hangman, Word Scramble, Speed Spell, Wordle
 │   │   ├── AchievementsView.vue
 │   │   └── SettingsView.vue
 │   ├── components/
