@@ -79,7 +79,7 @@ This document provides essential context and instructions for the **Vocab Kids**
 
 `src/components/WordleGame.vue` uses `src/games/wordle.js`. Deck words are unique, case-insensitive A–Z words of 3–8 letters. Players get six guesses for words up to five letters and five for longer words; guesses need not be dictionary words. Feedback accounts for repeated letters, prioritizing exact matches.
 
-On a win or loss, the result reveals the answer and a randomly chosen nonblank definition from the selected deck, or `No definition available.` The choice is made once on completion and stays stable. Play Again starts a fresh round, avoiding the previous answer when another eligible word exists.
+On a win or loss, the result reveals the answer and a randomly chosen nonblank definition matching the answer from the selected deck, or `No definition available.` The choice is made once on completion and stays stable. Play Again starts a fresh round, avoiding the previous answer when another eligible word exists.
 
 ---
 
