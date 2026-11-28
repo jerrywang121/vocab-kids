@@ -1,4 +1,4 @@
-import { ref, watch, computed } from 'vue'
+import { ref, watch, customRef } from 'vue'
 import { useDecksStore } from '../stores/useDecksStore'
 import { useCardsStore } from '../stores/useCardsStore'
 import { useProgressStore } from '../stores/useProgressStore'
@@ -18,21 +18,21 @@ export function useGoogleSync() {
   const progressStore = useProgressStore()
   const settings = useSettingsStore()
 
-  // Token is managed in the store for persistence across refreshes
-  const accessToken = computed({
-    get: () => {
-      // Check if token exists and is not expired
-      if (settings.googleAccessToken && settings.googleTokenExpiresAt) {
-        if (Date.now() < settings.googleTokenExpiresAt) {
-          return settings.googleAccessToken
-        }
+  // Recheck the expiry on every read; Date.now() is not reactive.
+  const accessToken = customRef((track) => ({
+    get() {
+      track()
+      if (settings.googleAccessToken && settings.googleTokenExpiresAt && Date.now() < settings.googleTokenExpiresAt) {
+        return settings.googleAccessToken
       }
       return null
     },
-    set: (val) => {
+    set() {
       // Handled by updateSettings inside connect
     }
-  })
+  }))
+
+  const expiredTokenMessage = 'Google Drive authorization has expired. Sync paused; select Sync Now to reconnect.'
 
   /**
    * Initialize sync: Connect and do initial download/merge
@@ -55,8 +55,9 @@ export function useGoogleSync() {
       if (accessToken.value) {
         return accessToken.value
       }
-      // if no existing token, and not required to force connect, just return
-      if (!options.force){
+      // Background sync cannot renew a token without a user gesture.
+      if (!options.force) {
+        if (settings.googleDriveEnabled) syncError.value = expiredTokenMessage
         return
       }
 
@@ -98,11 +99,14 @@ export function useGoogleSync() {
     
     let token = accessToken.value
     if (!token) {
-      // Try to connect silently if we were already enabled
+      if (!options.force) {
+        syncError.value = expiredTokenMessage
+        return
+      }
       try {
-        token = await connect({ prompt: '', force: options.force, skipSync: true })
+        token = await connect({ prompt: '', force: true, skipSync: true })
       } catch (err) {
-        // Silent connect failed, maybe user needs to interact, syncError is updated in connect()
+        // connect() reports authentication errors.
         return
       }
     }
@@ -122,7 +126,7 @@ export function useGoogleSync() {
           settings.updateSettings({ googleDriveFileId: fileId })
         } else {
           // No backup on drive, just upload local
-          await upload()
+          if (!await upload()) return
           file = await drive.findBackupFile(token)
           if (file) settings.updateSettings({ googleDriveFileId: file.id })
           return
@@ -225,13 +229,13 @@ export function useGoogleSync() {
    * Upload current local state to Drive
    */
   async function upload() {
-    if (!settings.googleDriveEnabled) return
-    if (!navigator.onLine) return
+    if (!settings.googleDriveEnabled) return false
+    if (!navigator.onLine) return false
     
     let token = accessToken.value
     if (!token) {
-      // If we don't have a token, we can't upload in background.
-      return
+      syncError.value = expiredTokenMessage
+      return false
     }
 
     isSyncing.value = true
@@ -256,6 +260,7 @@ export function useGoogleSync() {
       }
       
       settings.updateSettings({ lastSyncAt: payload.exportedAt })
+      return true
     } catch (err) {
       syncError.value = err.message
       console.error('Upload error:', err)
@@ -292,8 +297,15 @@ export function useGoogleSync() {
   let uploadTimeout = null
 
   function scheduleUpload() {
-    if (!settings.googleDriveEnabled || !accessToken.value || syncConflict.value || !autoSync.value) return
-    
+    if (!settings.googleDriveEnabled || syncConflict.value || !autoSync.value) return
+
+    if (!accessToken.value) {
+      if (uploadTimeout) clearTimeout(uploadTimeout)
+      uploadTimeout = null
+      syncError.value = expiredTokenMessage
+      return
+    }
+
     if (uploadTimeout) clearTimeout(uploadTimeout)
     uploadTimeout = setTimeout(() => {
       sync().catch(() => {}) 
