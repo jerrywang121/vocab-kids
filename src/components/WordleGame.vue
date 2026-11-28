@@ -11,7 +11,7 @@ const cardsStore = useCardsStore()
 const deckChoices = computed(() => decksStore.decks.map(deck => ({
   id: deck.id,
   name: deck.name,
-  words: getWordleWords(cardsStore.cardsForDeck(deck.id)),
+  words: getWordleWords(cardsStore.cards.filter(card => card.deckId === deck.id)),
 })))
 const selectedDeckId = ref(null)
 const selectedDeck = computed(() => deckChoices.value.find(deck => deck.id === selectedDeckId.value))
@@ -126,7 +126,7 @@ watch(isPlaying, (playing, _, onCleanup) => {
       <p class="text-muted mt-1">Choose a deck to play with. Words need 3–8 letters from A–Z.</p>
 
       <p v-if="!deckChoices.length" class="text-muted mt-2">
-        No decks yet — <RouterLink to="/manage">create one first</RouterLink>.
+        No decks yet — <RouterLink class="manage-link" to="/manage">create one first</RouterLink>.
       </p>
       <div v-else class="deck-list mt-2">
         <button
@@ -151,9 +151,9 @@ watch(isPlaying, (playing, _, onCleanup) => {
         <button class="btn btn-ghost" type="button" @click="showDecks">Back to Decks</button>
         <button class="btn btn-ghost" type="button" @click="emit('back')">Back to Games</button>
       </div>
-      <h1 ref="playHeading" class="mt-1" tabindex="-1">Wordle</h1>
+      <h1 ref="playHeading" class="mt-1" :tabindex="isPlaying ? 0 : -1">Wordle</h1>
       <p v-if="selectedDeck" class="deck-name text-muted">{{ selectedDeck.name }}</p>
-      <p class="mt-1">Guess the {{ round.answer.length }}-letter word. Type or tap letters, then press Enter.</p>
+      <p v-if="isPlaying" class="mt-1">Guess the {{ round.answer.length }}-letter word. Type or tap letters, then press Enter.</p>
       <ul class="legend mt-1" aria-label="Tile meanings">
         <li v-for="(item, feedback) in feedbackLabels" :key="feedback">
           <span class="legend-symbol" :class="feedback" aria-hidden="true">{{ item.symbol }}</span>
@@ -216,6 +216,7 @@ watch(isPlaying, (playing, _, onCleanup) => {
 .legend { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .back-row .btn { padding-inline: 0.85rem; }
 .btn-ghost { color: var(--color-text); }
+.manage-link { color: var(--color-text); text-decoration: underline; }
 .deck-list { display: flex; flex-direction: column; gap: 0.75rem; }
 .deck-btn {
   display: flex;
