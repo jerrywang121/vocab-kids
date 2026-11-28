@@ -23,6 +23,15 @@ const resultHeading = ref(null)
 const keyboardArea = ref(null)
 
 const isPlaying = computed(() => round.value?.status === 'playing')
+const answerDefinition = computed(() => {
+  const answer = round.value?.answer.toLowerCase()
+  const card = cardsStore.cards.find(card =>
+    card.deckId === selectedDeckId.value &&
+    typeof card.word === 'string' && card.word.trim().toLowerCase() === answer &&
+    typeof card.definition === 'string' && card.definition.trim()
+  )
+  return card?.definition.trim() || 'No definition available.'
+})
 const keyboardFeedback = computed(() => getWordleKeyboardFeedback(round.value?.guesses ?? []))
 const keyRows = [
   [...'qwertyuiop'],
@@ -153,7 +162,6 @@ watch(isPlaying, (playing, _, onCleanup) => {
       </div>
       <h1 ref="playHeading" class="mt-1" :tabindex="isPlaying ? 0 : -1">Wordle</h1>
       <p v-if="selectedDeck" class="deck-name text-muted">{{ selectedDeck.name }}</p>
-      <p v-if="isPlaying" class="mt-1">Guess the {{ round.answer.length }}-letter word. Type or tap letters, then press Enter.</p>
       <ul class="legend mt-1" aria-label="Tile meanings">
         <li v-for="(item, feedback) in feedbackLabels" :key="feedback">
           <span class="legend-symbol" :class="feedback" aria-hidden="true">{{ item.symbol }}</span>
@@ -185,11 +193,12 @@ watch(isPlaying, (playing, _, onCleanup) => {
         </template>
         <template v-else>
           <h2 ref="resultHeading" tabindex="-1">{{ round.status === 'won' ? 'You win!' : 'Out of guesses!' }}</h2>
-          <p v-if="round.status === 'lost'">The answer was <strong>{{ round.answer.toUpperCase() }}</strong>.</p>
+          <p>The answer was <strong>{{ round.answer.toUpperCase() }}</strong>.</p>
+          <p>{{ answerDefinition }}</p>
         </template>
       </div>
 
-      <div ref="keyboardArea" class="keyboard mt-1" role="group" aria-label="Wordle keyboard">
+      <div v-if="isPlaying" ref="keyboardArea" class="keyboard mt-1" role="group" aria-label="Wordle keyboard">
         <div v-for="(row, index) in keyRows" :key="index" class="key-row">
           <button
             v-for="key in row"
@@ -198,7 +207,6 @@ watch(isPlaying, (playing, _, onCleanup) => {
             :class="[keyboardFeedback[key], { 'action-key': key.length > 1 }]"
             type="button"
             :aria-label="key.length === 1 ? letterLabel(key.toUpperCase(), keyboardFeedback[key]) : key"
-            :disabled="!isPlaying"
             @click="clickKey(key, $event)"
           >{{ key === 'Backspace' ? '⌫' : (key.length === 1 ? key.toUpperCase() : key) }}</button>
         </div>
@@ -237,7 +245,7 @@ watch(isPlaying, (playing, _, onCleanup) => {
 .deck-count { font-size: 0.85rem; }
 .deck-note { display: block; }
 
-.legend { list-style: none; font-size: 0.85rem; }
+.legend { justify-content: center; padding: 0; list-style: none; font-size: 0.85rem; }
 .legend li { display: flex; align-items: center; gap: 0.25rem; }
 .legend-symbol {
   display: grid;
