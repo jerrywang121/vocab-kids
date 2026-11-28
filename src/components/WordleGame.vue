@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useDecksStore } from '../stores/useDecksStore'
 import { useCardsStore } from '../stores/useCardsStore'
-import { applyWordleKey, createWordleRound, getWordleKeyboardFeedback, getWordleWords } from '../games/wordle'
+import { applyWordleKey, chooseWordleDefinition, createWordleRound, getWordleKeyboardFeedback, getWordleWords } from '../games/wordle'
 
 const emit = defineEmits(['back'])
 const decksStore = useDecksStore()
@@ -23,15 +23,7 @@ const resultHeading = ref(null)
 const keyboardArea = ref(null)
 
 const isPlaying = computed(() => round.value?.status === 'playing')
-const answerDefinition = computed(() => {
-  const answer = round.value?.answer.toLowerCase()
-  const card = cardsStore.cards.find(card =>
-    card.deckId === selectedDeckId.value &&
-    typeof card.word === 'string' && card.word.trim().toLowerCase() === answer &&
-    typeof card.definition === 'string' && card.definition.trim()
-  )
-  return card?.definition.trim() || 'No definition available.'
-})
+const answerDefinition = ref('')
 const keyboardFeedback = computed(() => getWordleKeyboardFeedback(round.value?.guesses ?? []))
 const keyRows = [
   [...'qwertyuiop'],
@@ -63,6 +55,7 @@ function letterLabel(letter, feedback) {
 
 function showDecks() {
   round.value = null
+  answerDefinition.value = ''
   selectedDeckId.value = null
   nextTick(() => pickerHeading.value?.focus())
 }
@@ -76,6 +69,7 @@ function startRound(deck, previousAnswer) {
   const words = deck.words.length > 1 ? deck.words.filter(word => word !== previousAnswer) : deck.words
   const answer = words[Math.floor(Math.random() * words.length)]
   selectedDeckId.value = deck.id
+  answerDefinition.value = ''
   round.value = createWordleRound(answer)
   needsLetters.value = false
   nextTick(() => playHeading.value?.focus())
@@ -90,6 +84,9 @@ function playKey(key) {
     return
   }
 
+  if (next.status !== 'playing') {
+    answerDefinition.value = chooseWordleDefinition(cardsStore.cards, selectedDeckId.value, next.answer)
+  }
   round.value = next
   needsLetters.value = false
   if (next.status !== 'playing') nextTick(() => resultHeading.value?.focus())

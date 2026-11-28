@@ -116,7 +116,7 @@ A hub page with four standalone word games. Each game has its own deck-select sc
 - The deck picker counts unique playable words and disables decks without any. Playable words contain 3–8 letters from A–Z, ignoring case and surrounding whitespace.
 - Guess a random word from the chosen deck in six tries for 3–5 letters or five tries for 6–8 letters. Guesses need the same length and are not checked against a dictionary.
 - Use a physical or on-screen keyboard. Each tile shows whether a guessed letter is in the right spot, in the wrong spot, or has no match left, with exact matches scored before other copies.
-- After a win or loss, the result shows the answer and the first nonblank definition for that word in the selected deck, or “No definition available.” if there is none. Play Again starts a fresh round in the same deck and avoids the last answer when another is available.
+- After a win or loss, the result shows the answer and a randomly selected nonblank definition for that word in the selected deck, or “No definition available.” if there is none. The definition stays fixed while the result is displayed. Play Again starts a fresh round in the same deck and avoids the last answer when another is available; its result makes a fresh definition selection.
 
 ---
 

@@ -11,6 +11,19 @@ export function getWordleWords(cards) {
   return [...words]
 }
 
+export function chooseWordleDefinition(cards, deckId, answer, random = Math.random) {
+  const normalizedAnswer = answer.trim().toLowerCase()
+  const definitions = cards
+    .filter(card => card?.deckId === deckId &&
+      typeof card.word === 'string' && card.word.trim().toLowerCase() === normalizedAnswer &&
+      typeof card.definition === 'string' && card.definition.trim())
+    .map(card => card.definition.trim())
+
+  return definitions.length
+    ? definitions[Math.floor(random() * definitions.length)]
+    : 'No definition available.'
+}
+
 export function createWordleRound(answer) {
   return {
     answer,
