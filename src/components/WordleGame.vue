@@ -284,7 +284,7 @@ watch(isPlaying, (playing, _, onCleanup) => {
 }
 .tile:is(.correct, .present, .absent) { padding-bottom: 0.45rem; }
 
-.round-status { min-height: 2.75rem; }
+.round-status { min-height: 2.75rem; overflow-wrap: anywhere; }
 .keyboard {
   display: grid;
   gap: 0.25rem;
