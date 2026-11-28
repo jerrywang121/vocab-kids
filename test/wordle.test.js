@@ -24,12 +24,12 @@ test('accepts only trimmed ASCII words of three through eight letters', () => {
 })
 
 const roundLimits = [
-  ['cat', 5],
-  ['pear', 5],
-  ['apple', 5],
-  ['banana', 6],
-  ['pumpkin', 6],
-  ['elephant', 6],
+  ['cat', 6],
+  ['pear', 6],
+  ['apple', 6],
+  ['banana', 5],
+  ['pumpkin', 5],
+  ['elephant', 5],
 ]
 
 for (const [answer, maxGuesses] of roundLimits) {
@@ -154,28 +154,32 @@ test('wins immediately on an exact guess', () => {
   assert.deepEqual(won.guesses, [{ word: 'cat', feedback: ['correct', 'correct', 'correct'] }])
 })
 
-test('an exact guess on the last attempt wins and locks the round', () => {
-  let round = createWordleRound('banana')
-  for (let attempt = 0; attempt < 5; attempt++) {
-    round = submitGuess(round, 'zzzzzz')
-  }
-  const won = submitGuess(round, 'banana')
+for (const [answer, limit] of roundLimits) {
+  test(`wins on attempt ${limit} for a ${answer.length}-letter answer and stops accepting keys`, () => {
+    let round = createWordleRound(answer)
+    for (let attempt = 1; attempt < limit; attempt++) {
+      round = submitGuess(round, 'z'.repeat(answer.length))
+      assert.equal(round.status, 'playing')
+    }
+    const won = submitGuess(round, answer)
 
-  assert.equal(won.guesses.length, 6)
-  assert.equal(won.status, 'won')
-  for (const key of ['a', 'Backspace', 'Enter']) {
-    assert.strictEqual(applyWordleKey(won, key), won)
-  }
-})
+    assert.equal(won.guesses.length, limit)
+    assert.equal(won.status, 'won')
+    assert.equal(won.guesses.at(-1).word, answer)
+    for (const key of ['a', 'Backspace', 'Enter']) {
+      assert.strictEqual(applyWordleKey(won, key), won)
+    }
+  })
+}
 
 test('a new round after finishing starts fresh without changing the finished round', () => {
   const finished = submitGuess(createWordleRound('cat'), 'cat')
   const next = createWordleRound('banana')
 
-  assert.deepEqual(next, { answer: 'banana', maxGuesses: 6, guesses: [], draft: '', status: 'playing' })
+  assert.deepEqual(next, { answer: 'banana', maxGuesses: 5, guesses: [], draft: '', status: 'playing' })
   assert.deepEqual(finished, {
     answer: 'cat',
-    maxGuesses: 5,
+    maxGuesses: 6,
     guesses: [{ word: 'cat', feedback: ['correct', 'correct', 'correct'] }],
     draft: '',
     status: 'won',

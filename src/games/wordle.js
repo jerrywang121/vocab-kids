@@ -14,7 +14,7 @@ export function getWordleWords(cards) {
 export function createWordleRound(answer) {
   return {
     answer,
-    maxGuesses: answer.length <= 5 ? 5 : 6,
+    maxGuesses: answer.length <= 5 ? 6 : 5,
     guesses: [],
     draft: '',
     status: 'playing',
