@@ -5,6 +5,7 @@
  * is waiting to activate.  Exposes:
  *   - `needRefresh`   – reactive boolean; true when an update is ready to install
  *   - `dismissed`     – reactive boolean; true when the user clicked "Later"
+ *   - `updateVersion` – version reported by the waiting worker, or empty if unknown
  *   - `applyUpdate()` – activates the waiting SW and reloads the page
  *   - `dismissUpdate()` – hides the banner for this session
  *
@@ -18,12 +19,44 @@ import { useRegisterSW } from 'virtual:pwa-register/vue'
 
 export function useAppUpdate() {
   const dismissed = ref(false)
+  const updateVersion = ref('')
   let swRegistration = null
+  let versionRequest = 0
+
+  // Query the waiting worker itself, not the version embedded in the current page.
+  async function readUpdateVersion() {
+    const request = ++versionRequest
+    const worker = swRegistration?.waiting
+    updateVersion.value = ''
+    if (!worker || typeof MessageChannel === 'undefined') return
+
+    const version = await new Promise(resolve => {
+      const channel = new MessageChannel()
+      const finish = value => {
+        clearTimeout(timeout)
+        channel.port1.close()
+        channel.port2.close()
+        resolve(typeof value === 'string' ? value.trim() : '')
+      }
+      const timeout = setTimeout(() => finish(''), 1000)
+      channel.port1.onmessage = event => finish(event.data)
+      channel.port1.onmessageerror = () => finish('')
+      try {
+        worker.postMessage({ type: 'GET_VERSION' }, [channel.port2])
+      } catch {
+        finish('')
+      }
+    })
+    if (request === versionRequest && swRegistration?.waiting === worker) {
+      updateVersion.value = version
+    }
+  }
 
   const { needRefresh, updateServiceWorker, registrationError, offlineReady } = useRegisterSW({
     onRegistered(registration) {
       if (!registration) return
       swRegistration = registration
+      if (needRefresh.value) readUpdateVersion()
 
       // Check for updates every 60 minutes while the tab is running.
       const intervalId = setInterval(() => {
@@ -32,6 +65,9 @@ export function useAppUpdate() {
 
       // Clean up on page unload.
       window.addEventListener('beforeunload', () => clearInterval(intervalId), { once: true })
+    },
+    onNeedRefresh() {
+      readUpdateVersion()
     },
     onRegisterError(error) {
       console.warn('[useAppUpdate] SW registration error:', error)
@@ -62,5 +98,5 @@ export function useAppUpdate() {
     dismissed.value = true
   }
 
-  return { needRefresh, dismissed, offlineReady, registrationError, applyUpdate, dismissUpdate }
+  return { needRefresh, dismissed, updateVersion, offlineReady, registrationError, applyUpdate, dismissUpdate }
 }

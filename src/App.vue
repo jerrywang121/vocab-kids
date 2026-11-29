@@ -47,15 +47,14 @@ watch(isDark, (val) => {
 }, { immediate: true })
 
 // PWA update notification
-const { needRefresh, dismissed, applyUpdate, dismissUpdate } = useAppUpdate()
-const appVersion = __APP_VERSION__
+const { needRefresh, dismissed, updateVersion, applyUpdate, dismissUpdate } = useAppUpdate()
 </script>
 
 <template>
   <AppHeader />
   <UpdateBanner
     v-if="needRefresh && !dismissed"
-    :version="appVersion"
+    :version="updateVersion"
     @update="applyUpdate"
     @dismiss="dismissUpdate"
   />
