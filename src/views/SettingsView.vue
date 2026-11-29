@@ -5,7 +5,7 @@ import { useSettingsStore } from '../stores/useSettingsStore'
 import { useDecksStore }    from '../stores/useDecksStore'
 import { useCardsStore }    from '../stores/useCardsStore'
 import { useProgressStore } from '../stores/useProgressStore'
-import { PROVIDERS }        from '../api/providers.js'
+import { PROVIDERS, retainSelectedModel } from '../api/providers.js'
 import { useSpeech }        from '../composables/useSpeech'
 import { useGoogleSync }    from '../composables/useGoogleSync'
 import { downloadBackup, migrateBackupData } from '../utils/dataPortability.js'
@@ -124,9 +124,7 @@ onMounted(() => {
     availableModels.value = p.staticModels.map(id => ({ id, name: id }))
   }
   // Restore previously saved model into the list so the select shows it selected
-  if (aiModel.value && !availableModels.value.find(m => m.id === aiModel.value)) {
-    availableModels.value = [{ id: aiModel.value, name: aiModel.value }, ...availableModels.value]
-  }
+  availableModels.value = retainSelectedModel(availableModels.value, aiModel.value)
 })
 
 async function fetchModels() {
@@ -142,7 +140,7 @@ async function fetchModels() {
     if (models.length === 0) {
       listModelsMsg.value = '⚠️ No models found — check your URL and API key.'
     } else {
-      availableModels.value = models
+      availableModels.value = retainSelectedModel(models, aiModel.value)
       listModelsMsg.value   = `✅ ${models.length} model${models.length !== 1 ? 's' : ''} loaded`
       // Auto-select default if nothing is selected yet
       if (!aiModel.value) {
@@ -428,7 +426,7 @@ function clearAllData() {
             </div>
 
             <!-- List Models button -->
-            <div class="models-row">
+            <div v-if="!currentProvider?.manualModel" class="models-row">
               <button
                 type="button"
                 class="btn btn-ghost"
@@ -444,7 +442,7 @@ function clearAllData() {
             </div>
 
             <!-- Model selector (filterable dropdown when models are loaded) -->
-            <div v-if="availableModels.length > 0" class="form-field">
+            <div v-if="availableModels.length > 0 && !currentProvider?.manualModel" class="form-field">
               <label>
                 Model
                 <span class="text-muted" style="font-size:0.8rem;">
@@ -465,10 +463,13 @@ function clearAllData() {
 
             <!-- Model text input (when no models loaded yet) -->
             <div v-else class="form-field">
-              <label>Model <span class="text-muted">(or click List Models above)</span></label>
+              <label>
+                {{ currentProvider?.manualModel ? 'Deployment name' : 'Model' }}
+                <span v-if="!currentProvider?.manualModel" class="text-muted">(or click List Models above)</span>
+              </label>
               <input
                 v-model="aiModel"
-                :placeholder="currentProvider?.defaultModel || 'model-name'"
+                :placeholder="currentProvider?.manualModel ? 'your-deployment-name' : currentProvider?.defaultModel || 'model-name'"
                 autocomplete="off"
               />
             </div>

@@ -6,7 +6,10 @@ const TAG = '[ai]'
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function resolveBaseUrl(provider, settings) {
-  return (provider.baseUrl || settings.aiApiUrl || '').replace(/\/$/, '')
+  const url = provider.requiresCustomUrl
+    ? settings.aiApiUrl || provider.baseUrl
+    : provider.baseUrl
+  return (url || '').replace(/\/$/, '')
 }
 
 function buildAuthHeaders(provider, apiKey) {
@@ -27,18 +30,28 @@ function buildChatBody(provider, model, messages, temperature) {
       return { model, messages, temperature }
 
     case 'minimax':
-      return { model, messages, temperature }
+      return { model, max_tokens: 4096, messages }
 
-    // OpenAI, azure, vertex, and all other OpenAI-compatible providers
+    case 'azure':
+      // Deployment names do not identify the underlying model's parameter support.
+      return { model, messages }
+
+    // OpenAI, vertex, and all other OpenAI-compatible providers
     default:
+      if (provider.id === 'openai' && /^(o\d|gpt-[5-9])/.test(model)) {
+        return { model, messages }
+      }
       return { model, messages, temperature }
   }
 }
 
 function extractContent(provider, data) {
   switch (provider.format) {
+    case 'cohere': {
+      const block = data.message?.content?.find(b => b.type === 'text')
+      return block?.text ?? ''
+    }
     case 'anthropic':
-    case 'cohere':
     case 'minimax': {
       // Thinking models prepend a thinking block; find the first text block.
       const block = Array.isArray(data.content)
@@ -372,39 +385,48 @@ export async function listModels(settingsObj) {
   }
 
   const apiKey  = settingsObj.aiApiKey ?? ''
-  const baseUrl = (provider.baseUrl || settingsObj.aiApiUrl || '').replace(/\/$/, '')
+  const baseUrl = resolveBaseUrl(provider, settingsObj)
   if (!baseUrl) return []
   if (provider.authType !== 'none' && !apiKey) return []
 
   const headers = {
-    ...buildAuthHeaders(provider, apiKey),
+    ...buildAuthHeaders({ ...provider, authType: provider.modelsAuthType ?? provider.authType }, apiKey),
     ...(provider.extraHeaders ?? {}),
   }
 
-  const url = baseUrl + provider.modelsPath
-
   try {
-    const res = await fetch(url, { headers })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const data = await res.json()
+    const url = new URL(baseUrl + provider.modelsPath)
+    const items = []
+    const seenTokens = new Set()
+    do {
+      const res = await fetch(url.toString(), { headers })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const data = await res.json()
+      const page = Array.isArray(data) ? data : provider.modelsResponseKey ? (data[provider.modelsResponseKey] ?? []) : data
+      if (Array.isArray(page)) items.push(...page)
+      const hasMore = !provider.modelsMoreFlag || data[provider.modelsMoreFlag]
+      const token = hasMore && provider.modelsPageToken && data[provider.modelsPageToken]
+      if (!token || seenTokens.has(token)) break
+      seenTokens.add(token)
+      url.searchParams.set(provider.modelsPageParam, token)
+    } while (true)
 
-    let items = provider.modelsResponseKey ? (data[provider.modelsResponseKey] ?? []) : data
-    if (!Array.isArray(items)) items = []
-
-    if (provider.filterModels) {
-      const filtered = items.filter(provider.filterModels)
-      if (filtered.length > 0) items = filtered
-    }
+    const filteredItems = provider.filterModels ? items.filter(provider.filterModels) : items
 
     const field = provider.modelIdField ?? 'id'
-    return items
+    const models = filteredItems
       .map(m => {
         const id   = String(m[field] ?? m.id ?? m.name ?? '').trim()
-        const name = String(m.name ?? m.displayName ?? m.id ?? id).trim()
+        const name = String(m.displayName ?? m.name ?? m.id ?? id).trim()
         return { id, name: name !== id ? `${id}  (${name})` : id }
       })
       .filter(m => m.id)
-      .sort((a, b) => a.id.localeCompare(b.id))
+    if (provider.alwaysIncludeStaticModels) {
+      for (const id of provider.staticModels ?? []) {
+        if (!models.some(model => model.id === id)) models.push({ id, name: id })
+      }
+    }
+    return models.sort((a, b) => a.id.localeCompare(b.id))
   } catch {
     // Fall back to static models if the endpoint fails
     return (provider.staticModels ?? []).map(id => ({ id, name: id }))

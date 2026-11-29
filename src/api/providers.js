@@ -8,6 +8,9 @@
  * modelsPath: path to list models; null = use staticModels
  * modelsResponseKey: key in JSON response that holds the array (null = root array)
  * modelIdField: field on each model object that holds the usable model ID
+ * modelsAuthType: override authType for model listing
+ * modelsPageToken / modelsPageParam / modelsMoreFlag: pagination fields, when supported
+ * manualModel: require manual model/deployment entry rather than a model list
  * filterModels: optional fn(modelObj) => boolean
  * extraHeaders: extra request headers
  */
@@ -22,7 +25,9 @@ export const PROVIDERS = [
     modelsPath: '/v1/models',
     modelsResponseKey: 'data',
     modelIdField: 'id',
-    defaultModel: 'openai/free',
+    defaultModel: 'openrouter/free',
+    staticModels: ['openrouter/free'],
+    alwaysIncludeStaticModels: true,
     keyPlaceholder: 'sk-or-v1-…',
     extraHeaders: { 'HTTP-Referer': 'https://vocabkids.app', 'X-Title': 'VocabKids' },
   },
@@ -36,9 +41,12 @@ export const PROVIDERS = [
     modelsPath: '/v1/models',
     modelsResponseKey: 'data',
     modelIdField: 'id',
-    defaultModel: 'claude-3-5-haiku-20241022',
+    modelsPageToken: 'last_id',
+    modelsPageParam: 'after_id',
+    modelsMoreFlag: 'has_more',
+    defaultModel: 'claude-haiku-4-5-20251001',
     keyPlaceholder: 'sk-ant-…',
-    extraHeaders: { 'anthropic-version': '2023-06-01' },
+    extraHeaders: { 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
   },
   {
     id: 'openai',
@@ -63,9 +71,8 @@ export const PROVIDERS = [
     format: 'azure',
     authType: 'api-key',
     chatPath: '/deployments/{model}/chat/completions?api-version=2024-10-21',
-    modelsPath: '/models?api-version=2024-10-21',
-    modelsResponseKey: 'data',
-    modelIdField: 'id',
+    modelsPath: null,
+    manualModel: true,
     defaultModel: '',
     keyPlaceholder: 'Azure API key',
   },
@@ -81,7 +88,7 @@ export const PROVIDERS = [
     modelsResponseKey: 'data',
     modelIdField: 'id',
     filterModels: (m) => m.id && m.id.startsWith('gemini-'),
-    defaultModel: 'gemini-2.0-flash',
+    defaultModel: 'gemini-3.5-flash',
     keyPlaceholder: 'AIza…',
   },
   {
@@ -89,15 +96,15 @@ export const PROVIDERS = [
     name: 'Google Vertex AI',
     baseUrl: null,
     requiresCustomUrl: true,
-    urlHint: 'https://{region}-aiplatform.googleapis.com/v1beta1/projects/{project}/locations/{region}/endpoints/openapi',
+    urlHint: 'https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/endpoints/openapi',
     format: 'openai',
     authType: 'bearer',
     chatPath: '/chat/completions',
     modelsPath: '/models',
     modelsResponseKey: 'data',
     modelIdField: 'id',
-    staticModels: ['google/gemini-2.5-flash', 'google/gemini-2.0-flash-001', 'google/gemini-1.5-pro-002', 'google/gemini-1.5-flash-002', 'google/gemma-3-27b-it'],
-    defaultModel: 'google/gemini-2.0-flash-001',
+    staticModels: ['google/gemini-3.5-flash'],
+    defaultModel: 'google/gemini-3.5-flash',
     keyPlaceholder: 'gcloud OAuth token (gcloud auth print-access-token)',
   },
   {
@@ -118,17 +125,17 @@ export const PROVIDERS = [
   {
     id: 'ollama-cloud',
     name: 'Ollama (Cloud)',
-    baseUrl: null,
+    baseUrl: 'https://ollama.com',
     requiresCustomUrl: true,
-    urlHint: 'https://your-ollama-server.example.com',
+    urlHint: 'https://ollama.com',
     format: 'openai',
     authType: 'bearer',
     chatPath: '/v1/chat/completions',
-    modelsPath: '/v1/models',
-    modelsResponseKey: 'data',
-    modelIdField: 'id',
+    modelsPath: '/api/tags',
+    modelsResponseKey: 'models',
+    modelIdField: 'name',
     defaultModel: '',
-    keyPlaceholder: 'Bearer token (if your server requires auth)',
+    keyPlaceholder: 'Ollama Cloud API key',
   },
   {
     id: 'venice',
@@ -154,7 +161,7 @@ export const PROVIDERS = [
     modelsPath: '/v1/models',
     modelsResponseKey: 'data',
     modelIdField: 'id',
-    defaultModel: 'llama-3.1-8b-instant',
+    defaultModel: 'openai/gpt-oss-20b',
     keyPlaceholder: 'gsk_…',
   },
   {
@@ -180,7 +187,7 @@ export const PROVIDERS = [
     modelsPath: '/v1/models',
     modelsResponseKey: 'data',
     modelIdField: 'id',
-    defaultModel: 'grok-3-mini',
+    defaultModel: 'grok-4.3',
     keyPlaceholder: 'xai-…',
   },
   {
@@ -189,11 +196,11 @@ export const PROVIDERS = [
     baseUrl: 'https://api.deepseek.com',
     format: 'openai',
     authType: 'bearer',
-    chatPath: '/v1/chat/completions',
-    modelsPath: '/v1/models',
+    chatPath: '/chat/completions',
+    modelsPath: '/models',
     modelsResponseKey: 'data',
     modelIdField: 'id',
-    defaultModel: 'deepseek-chat',
+    defaultModel: 'deepseek-flash',
     keyPlaceholder: 'sk-…',
   },
   {
@@ -204,29 +211,26 @@ export const PROVIDERS = [
     authType: 'bearer',
     chatPath: '/v1/chat/completions',
     modelsPath: '/v1/models',
-    modelsResponseKey: null, // response is a root array
+    modelsResponseKey: 'data',
     modelIdField: 'id',
     filterModels: (m) => !m.type || m.type === 'chat' || m.type === 'language',
-    defaultModel: 'meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo',
+    defaultModel: 'Qwen/Qwen3.5-9B',
     keyPlaceholder: 'Together API key',
   },
   {
     id: 'fireworks',
     name: 'Fireworks AI',
-    baseUrl: 'https://api.fireworks.ai/inference/v1',
+    baseUrl: 'https://api.fireworks.ai',
     format: 'openai',
     authType: 'bearer',
-    chatPath: '/v1/chat/completions',
-    modelsPath: null, // no documented public endpoint
-    staticModels: [
-      'accounts/fireworks/models/llama-v3p3-70b-instruct',
-      'accounts/fireworks/models/llama-v3p1-8b-instruct',
-      'accounts/fireworks/models/mixtral-8x22b-instruct',
-      'accounts/fireworks/models/qwen3-30b-a3b',
-      'accounts/fireworks/models/deepseek-v3',
-      'accounts/fireworks/models/kimi-k2-instruct-0905',
-    ],
-    defaultModel: 'accounts/fireworks/models/llama-v3p3-70b-instruct',
+    chatPath: '/inference/v1/chat/completions',
+    modelsPath: '/v1/accounts/fireworks/models?filter=supports_serverless%3Dtrue',
+    modelsResponseKey: 'models',
+    modelIdField: 'name',
+    modelsPageToken: 'nextPageToken',
+    modelsPageParam: 'pageToken',
+    staticModels: ['accounts/fireworks/models/kimi-k3'],
+    defaultModel: 'accounts/fireworks/models/kimi-k3',
     keyPlaceholder: 'fw_…',
   },
   {
@@ -235,11 +239,9 @@ export const PROVIDERS = [
     baseUrl: 'https://api.perplexity.ai',
     format: 'openai',
     authType: 'bearer',
-    chatPath: '/v1/sonar',   // Perplexity's primary chat endpoint
-    modelsPath: '/v1/models',
-    modelsResponseKey: 'data',
-    modelIdField: 'id',
-    staticModels: ['sonar', 'sonar-pro', 'sonar-reasoning', 'sonar-reasoning-pro', 'sonar-deep-research', 'r1-1776'],
+    chatPath: '/v1/sonar',   // Legacy Sonar endpoint; Agent API uses a different model list
+    modelsPath: null,
+    staticModels: ['sonar', 'sonar-pro', 'sonar-reasoning-pro', 'sonar-deep-research'],
     defaultModel: 'sonar',
     keyPlaceholder: 'pplx-…',
   },
@@ -250,9 +252,11 @@ export const PROVIDERS = [
     format: 'cohere',
     authType: 'bearer',
     chatPath: '/v2/chat',
-    modelsPath: '/v2/models',
+    modelsPath: '/v1/models?endpoint=chat',
     modelsResponseKey: 'models',
     modelIdField: 'name',
+    modelsPageToken: 'next_page_token',
+    modelsPageParam: 'page_token',
     filterModels: (m) => !m.endpoints || m.endpoints.includes('chat'),
     defaultModel: 'command-a-03-2025',
     keyPlaceholder: 'Cohere API key',
@@ -286,11 +290,17 @@ export const PROVIDERS = [
     baseUrl: 'https://api.minimax.io/anthropic',
     format: 'minimax',
     authType: 'bearer',
+    modelsAuthType: 'x-api-key',
     chatPath: '/v1/messages',
     modelsPath: '/v1/models',
     modelsResponseKey: 'data',
     modelIdField: 'id',
-    defaultModel: 'MiniMax-M1',
+    modelsPageToken: 'last_id',
+    modelsPageParam: 'after_id',
+    modelsMoreFlag: 'has_more',
+    filterModels: m => ['MiniMax-M3', 'MiniMax-M3.1-Flash'].includes(m.id),
+    staticModels: ['MiniMax-M3', 'MiniMax-M3.1-Flash'],
+    defaultModel: 'MiniMax-M3',
     keyPlaceholder: 'MiniMax API key',
   },
   {
@@ -328,4 +338,9 @@ export const PROVIDERS = [
 
 export function getProvider(id) {
   return PROVIDERS.find(p => p.id === id) ?? PROVIDERS.find(p => p.id === 'custom')
+}
+
+export function retainSelectedModel(models, selectedModel) {
+  if (!selectedModel || models.some(model => model.id === selectedModel)) return models
+  return [{ id: selectedModel, name: selectedModel }, ...models]
 }
