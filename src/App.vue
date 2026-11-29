@@ -9,24 +9,29 @@ import UpdateBanner from './components/UpdateBanner.vue'
 
 const settings = useSettingsStore()
 const { colorScheme, theme, googleDriveEnabled } = storeToRefs(settings)
-const { connect } = useGoogleSync()
+const { sync } = useGoogleSync()
 const schemes = ['scheme-pink', 'scheme-blue', 'scheme-green', 'scheme-purple', 'scheme-orange']
 
 // Track OS dark-mode preference so 'auto' reacts to changes
 const osDark = ref(window.matchMedia('(prefers-color-scheme: dark)').matches)
 const mq = window.matchMedia('(prefers-color-scheme: dark)')
 const onMqChange = (e) => { osDark.value = e.matches }
-onMounted(()   => {
+onMounted(async () => {
   mq.addEventListener('change', onMqChange)
-  
-  // Auto-connect Google Drive if enabled
-  if (googleDriveEnabled.value) {
-    // We wait a bit for GIS script to be ready
-    setTimeout(() => {
-      if (typeof google !== 'undefined') {
-         connect() // Note: Auto-connect without force
-      }
-    }, 2000)
+
+  if (!googleDriveEnabled.value || !navigator.onLine) return
+
+  // Keep this notification tied to the startup attempt, not the shared error ref.
+  let wentOffline = false
+  const onOffline = () => { wentOffline = true }
+  window.addEventListener('offline', onOffline)
+  try {
+    const error = await sync()
+    if (error && !wentOffline && navigator.onLine && googleDriveEnabled.value) {
+      window.alert(`${error}\n\nGo to Settings → Backup & Sync → Sync Now.`)
+    }
+  } finally {
+    window.removeEventListener('offline', onOffline)
   }
 })
 onUnmounted(() => mq.removeEventListener('change', onMqChange))

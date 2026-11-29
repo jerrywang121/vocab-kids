@@ -92,6 +92,7 @@ export function useGoogleSync() {
 
   /**
    * Main sync entry point: Check for conflicts then merge/upload
+   * Returns this attempt's error message, if any, in addition to the shared error state.
    */
   async function sync(options = {}) {
     if (!settings.googleDriveEnabled) return
@@ -101,7 +102,7 @@ export function useGoogleSync() {
     if (!token) {
       if (!options.force) {
         syncError.value = expiredTokenMessage
-        return
+        return expiredTokenMessage
       }
       try {
         token = await connect({ prompt: '', force: true, skipSync: true })
@@ -126,7 +127,9 @@ export function useGoogleSync() {
           settings.updateSettings({ googleDriveFileId: fileId })
         } else {
           // No backup on drive, just upload local
-          if (!await upload()) return
+          if (!await upload()) {
+            return navigator.onLine && settings.googleDriveEnabled ? expiredTokenMessage : undefined
+          }
           file = await drive.findBackupFile(token)
           if (file) settings.updateSettings({ googleDriveFileId: file.id })
           return
@@ -142,9 +145,10 @@ export function useGoogleSync() {
         // Conflict detected
         if (!options.force){
           // not force sync, e.g. auto sync, just show error message
-          syncError.value = "Newer data was found on Google Drive:" + new Date(remoteTime).toLocaleString() + ". Auto-Sync suspended!"
+          const error = "Newer data was found on Google Drive:" + new Date(remoteTime).toLocaleString() + ". Auto-Sync suspended!"
+          syncError.value = error
           autoSync.value = false
-          return
+          return error
         }
         syncConflict.value = {
           remoteData,
@@ -153,12 +157,16 @@ export function useGoogleSync() {
         }
       } else {
         // Local is newer or equal, just upload
-        await upload()
+        const uploaded = await upload()
         autoSync.value = true
+        if (!uploaded) {
+          return navigator.onLine && settings.googleDriveEnabled ? expiredTokenMessage : undefined
+        }
       }
     } catch (err) {
       syncError.value = err.message
       console.error('Sync error:', err)
+      return err.message || 'Google Drive sync failed.'
     } finally {
       isSyncing.value = false
     }
