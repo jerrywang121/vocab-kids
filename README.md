@@ -9,7 +9,7 @@
 
 VocabKids lets children (and their parents/teachers) easily build custom word decks with the help of AI, practise with animated flashcards, test their knowledge with auto-generated quizzes, and play word games. Everything runs in the browser and persists in `IndexedDB` — no server, no sign-up.
 
-> *... OK, it is for my son, who is doing 11+, having 1000+ words on his list that he seems never want to look at. Built this to help him "gaming" on it... hope it works. If you have the same experience, feel free to [try it out](https://jerrywang121.github.io/vocab-kids/)!*
+> *... I built this my son, who is doing 11+, having 1000+ words on his list that he seems never want to look at. Built this to help him "gaming" on it... hope it works. If you have the same experience, feel free to [try it out](https://jerrywang121.github.io/vocab-kids/)!*
 
 <img width="300" height="640" alt="Image" src="https://github.com/user-attachments/assets/05b1d320-e8d2-4d04-8628-b1b0b35b45c0" />
 <img width="300" height="640" alt="Image" src="https://github.com/user-attachments/assets/c9eb8f94-bd9d-4326-bcdb-eea7ba1be0ab" />
