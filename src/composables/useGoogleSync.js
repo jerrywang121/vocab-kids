@@ -9,6 +9,10 @@ import * as drive from '../api/googleDrive'
 const isSyncing = ref(false)
 const syncError = ref(null)
 const syncConflict = ref(null) // { remoteData, remoteTime, localTime }
+const activeSyncs = new Map()
+let autoSyncQueued = null
+// Disconnect invalidates old account work; refreshing a token does not.
+let connectionGeneration = 0
 
 const autoSync = ref(true)
 
@@ -38,6 +42,7 @@ export function useGoogleSync() {
    * Initialize sync: Connect and do initial download/merge
    */
   async function connect(options = {}) {
+    const generation = connectionGeneration
     if (!navigator.onLine) {
       syncError.value = 'You are offline. Please check your internet connection.'
       return
@@ -67,6 +72,7 @@ export function useGoogleSync() {
       }
 
       const { token, expiresIn } = await drive.requestAccessToken(requestOptions)
+      if (generation !== connectionGeneration) return
       const expiresAt = Date.now() + (expiresIn * 1000)
       
       settings.updateSettings({ 
@@ -80,28 +86,41 @@ export function useGoogleSync() {
         await sync(options)
       }
 
+      if (generation !== connectionGeneration) return
       return token
     } catch (err) {
+      if (generation !== connectionGeneration) return
       syncError.value = err.message
       console.error('Google Sync Error:', err)
       throw err
     } finally {
-      isSyncing.value = false
+      if (generation === connectionGeneration) isSyncing.value = false
     }
   }
 
   /**
    * Main sync entry point: Check for conflicts then merge/upload
+   * Returns this attempt's error message, if any, in addition to the shared error state.
    */
-  async function sync(options = {}) {
+  function sync(options = {}) {
+    const generation = connectionGeneration
+    const attempt = syncOnce(options, generation)
+    activeSyncs.set(attempt, generation)
+    attempt.then(() => activeSyncs.delete(attempt), () => activeSyncs.delete(attempt))
+    return attempt
+  }
+
+  async function syncOnce(options = {}, generation) {
     if (!settings.googleDriveEnabled) return
     if (!navigator.onLine) return
+    const canContinue = () => generation === connectionGeneration && settings.googleDriveEnabled &&
+      (!options.shouldContinue || options.shouldContinue())
     
     let token = accessToken.value
     if (!token) {
       if (!options.force) {
-        syncError.value = expiredTokenMessage
-        return
+        reportSyncError(expiredTokenMessage, options)
+        return expiredTokenMessage
       }
       try {
         token = await connect({ prompt: '', force: true, skipSync: true })
@@ -111,7 +130,7 @@ export function useGoogleSync() {
       }
     }
     
-    if (!token) return
+    if (!token || !canContinue()) return
 
     isSyncing.value = true
     syncError.value = null
@@ -121,19 +140,26 @@ export function useGoogleSync() {
       let fileId = settings.googleDriveFileId
       if (!fileId) {
         let file = await drive.findBackupFile(token)
+        if (!canContinue()) return
         if (file) {
           fileId = file.id
           settings.updateSettings({ googleDriveFileId: fileId })
         } else {
           // No backup on drive, just upload local
-          if (!await upload()) return
+          const uploaded = await upload(options, false, generation)
+          if (!canContinue()) return
+          if (!uploaded) {
+            return navigator.onLine && settings.googleDriveEnabled ? expiredTokenMessage : undefined
+          }
           file = await drive.findBackupFile(token)
+          if (!canContinue()) return
           if (file) settings.updateSettings({ googleDriveFileId: file.id })
           return
         }
       }
 
       const remoteData = await drive.fetchDriveData(token, fileId)
+      if (!canContinue()) return
       const remoteTime = remoteData.exportedAt ? new Date(remoteData.exportedAt) : new Date(0)
       const localTime  = settings.lastSyncAt ? new Date(settings.lastSyncAt) : new Date(0)
 
@@ -142,9 +168,10 @@ export function useGoogleSync() {
         // Conflict detected
         if (!options.force){
           // not force sync, e.g. auto sync, just show error message
-          syncError.value = "Newer data was found on Google Drive:" + new Date(remoteTime).toLocaleString() + ". Auto-Sync suspended!"
+          const error = "Newer data was found on Google Drive:" + new Date(remoteTime).toLocaleString() + ". Auto-Sync suspended!"
+          reportSyncError(error, options)
           autoSync.value = false
-          return
+          return error
         }
         syncConflict.value = {
           remoteData,
@@ -153,14 +180,20 @@ export function useGoogleSync() {
         }
       } else {
         // Local is newer or equal, just upload
-        await upload()
+        const uploaded = await upload(options, false, generation)
+        if (!canContinue()) return
         autoSync.value = true
+        if (!uploaded) {
+          return navigator.onLine && settings.googleDriveEnabled ? expiredTokenMessage : undefined
+        }
       }
     } catch (err) {
-      syncError.value = err.message
+      if (generation !== connectionGeneration) return
+      reportSyncError(err.message, options)
       console.error('Sync error:', err)
+      return err.message || 'Google Drive sync failed.'
     } finally {
-      isSyncing.value = false
+      if (generation === connectionGeneration) isSyncing.value = false
     }
   }
 
@@ -169,6 +202,7 @@ export function useGoogleSync() {
    */
   async function resolveConflict(action) {
     if (!syncConflict.value) return
+    const generation = connectionGeneration
     
     const { remoteData } = syncConflict.value
     syncConflict.value = null // Clear conflict state immediately
@@ -195,18 +229,18 @@ export function useGoogleSync() {
           mergeProgress(remoteData.progress)
         }
         // 2. Upload merged state
-        await upload()
-        autoSync.value = true
+        await upload({}, true, generation)
+        if (generation === connectionGeneration) autoSync.value = true
       } else if (action === 'overwrite') {
         // Just upload current local state
-        await upload()
-        autoSync.value = true
+        await upload({}, true, generation)
+        if (generation === connectionGeneration) autoSync.value = true
       }
       // 'cancel' action just exits as conflict was already cleared
     } catch (err) {
-      syncError.value = err.message
+      if (generation === connectionGeneration) syncError.value = err.message
     } finally {
-      isSyncing.value = false
+      if (generation === connectionGeneration) isSyncing.value = false
     }
   }
 
@@ -225,21 +259,27 @@ export function useGoogleSync() {
     }
   }
 
+  function reportSyncError(message, options = {}) {
+    if (!options.shouldReportError || options.shouldReportError()) syncError.value = message
+  }
+
   /**
    * Upload current local state to Drive
    */
-  async function upload() {
+  async function upload(options = {}, clearError = true, generation = connectionGeneration) {
+    if (generation !== connectionGeneration) return false
     if (!settings.googleDriveEnabled) return false
     if (!navigator.onLine) return false
     
     let token = accessToken.value
     if (!token) {
-      syncError.value = expiredTokenMessage
+      reportSyncError(expiredTokenMessage, options)
       return false
     }
 
     isSyncing.value = true
-    syncError.value = null
+    // sync() already cleared its own error at the start; don't erase a newer one.
+    if (clearError) syncError.value = null
     try {
       const payload = {
         version: 1,
@@ -254,6 +294,7 @@ export function useGoogleSync() {
         settings.googleDriveFileId, 
         payload
       )
+      if (generation !== connectionGeneration) return false
       
       if (result.id && !settings.googleDriveFileId) {
         settings.updateSettings({ googleDriveFileId: result.id })
@@ -262,11 +303,12 @@ export function useGoogleSync() {
       settings.updateSettings({ lastSyncAt: payload.exportedAt })
       return true
     } catch (err) {
-      syncError.value = err.message
+      if (generation !== connectionGeneration) return false
+      reportSyncError(err.message, options)
       console.error('Upload error:', err)
       throw err 
     } finally {
-      isSyncing.value = false
+      if (generation === connectionGeneration) isSyncing.value = false
     }
   }
 
@@ -275,6 +317,19 @@ export function useGoogleSync() {
    */
   async function disconnect() {
     const token = settings.googleAccessToken
+    connectionGeneration++
+    syncError.value = null
+    syncConflict.value = null
+    isSyncing.value = false
+    autoSync.value = true
+    settings.updateSettings({
+      googleDriveEnabled: false,
+      googleDriveFileId: null,
+      googleUserEmail: null,
+      googleAccessToken: null,
+      googleTokenExpiresAt: null,
+      lastSyncAt: null
+    })
     if (token) {
       try {
         await drive.revokeToken(token)
@@ -282,19 +337,29 @@ export function useGoogleSync() {
         console.warn('Failed to revoke token:', err)
       }
     }
-    syncError.value = null
-    syncConflict.value = null
-    settings.updateSettings({ 
-      googleDriveEnabled: false, 
-      googleDriveFileId: null,
-      googleUserEmail: null,
-      googleAccessToken: null,
-      googleTokenExpiresAt: null
-    })
   }
 
   // ── Auto-Sync Watchers ─────────────────────────────────────────────────────
   let uploadTimeout = null
+
+  async function runScheduledSync(generation) {
+    if (generation !== connectionGeneration || autoSyncQueued === generation) return
+    autoSyncQueued = generation
+    try {
+      // Wait for earlier attempts before searching for or creating a backup.
+      while (generation === connectionGeneration) {
+        const pending = [...activeSyncs]
+          .filter(([, attemptGeneration]) => attemptGeneration === generation)
+          .map(([attempt]) => attempt)
+        if (!pending.length) break
+        await Promise.allSettled(pending)
+      }
+    } finally {
+      if (autoSyncQueued === generation) autoSyncQueued = null
+    }
+    if (generation !== connectionGeneration || !settings.googleDriveEnabled || syncConflict.value || !autoSync.value) return
+    await sync()
+  }
 
   function scheduleUpload() {
     if (!settings.googleDriveEnabled || syncConflict.value || !autoSync.value) return
@@ -307,8 +372,10 @@ export function useGoogleSync() {
     }
 
     if (uploadTimeout) clearTimeout(uploadTimeout)
+    const generation = connectionGeneration
     uploadTimeout = setTimeout(() => {
-      sync().catch(() => {}) 
+      if (generation !== connectionGeneration || !settings.googleDriveEnabled || syncConflict.value || !autoSync.value) return
+      runScheduledSync(generation).catch(() => {})
     }, 5000) // Debounce 5 seconds for auto-sync
   }
 
