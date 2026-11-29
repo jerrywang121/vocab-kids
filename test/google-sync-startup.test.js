@@ -280,6 +280,123 @@ test('silencing an offline startup failure preserves a concurrent manual error',
   assert.match(f.sync.syncError.value ?? '', /Failed to download/i)
 })
 
+test('a disconnect and reconnect during startup cannot silently suspend auto-sync on a newer backup', async t => {
+  let releaseStartup
+  let downloads = 0
+  const remote = { exportedAt: '2025-01-01T00:00:00.000Z' }
+  const f = setup(t, { fetch: async () => {
+    if (++downloads === 1) return new Promise(resolve => { releaseStartup = () => resolve({ ok: true, json: async () => remote }) })
+    return { ok: true, json: async () => remote }
+  } })
+  f.sync.autoSync.value = true
+  f.navigator.onLine = false
+  f.emitOffline()
+  f.navigator.onLine = true
+  releaseStartup()
+  await settle()
+  assert.equal(f.alerts.length, 0)
+  assert.equal(f.sync.syncError.value, null)
+  assert.equal(f.sync.autoSync.value, true)
+  assert.equal(f.requests.length, 1)
+
+  f.cards.cards.push({ id: 'later-edit', word: 'edited' })
+  await nextTick()
+  for (const timer of f.timers.filter(timer => timer.delay === 5000)) timer.callback()
+  await settle()
+  assert.equal(f.sync.autoSync.value, false)
+  assert.match(f.sync.syncError.value ?? '', /Newer data/i)
+  assert.equal(f.requests.every(request => !request.init.method), true)
+})
+
+test('startup does not create a backup after losing connectivity during discovery', async t => {
+  let releaseSearch
+  const f = setup(t, { fileId: null, fetch: async (url, init) => {
+    if (init.method === 'POST') return { ok: true, json: async () => ({ id: 'new-backup' }) }
+    if (url.includes('/drive/v3/files?q=')) return new Promise(resolve => { releaseSearch = () => resolve({ ok: true, json: async () => ({ files: [] }) }) })
+    throw new Error('Unexpected request')
+  } })
+  f.navigator.onLine = false
+  f.emitOffline()
+  f.navigator.onLine = true
+  releaseSearch()
+  await settle()
+  assert.equal(f.requests.length, 1)
+  assert.equal(f.settings.googleDriveFileId, null)
+  assert.equal(f.alerts.length, 0)
+})
+
+test('a backup created during an offline transition keeps its file ID without resuming discovery', async t => {
+  let releaseUpload
+  const f = setup(t, { fileId: null, fetch: async (url, init) => {
+    if (init.method === 'POST') return new Promise(resolve => { releaseUpload = () => resolve({ ok: true, json: async () => ({ id: 'created-backup' }) }) })
+    if (url.includes('/drive/v3/files?q=')) return { ok: true, json: async () => ({ files: [] }) }
+    throw new Error('Unexpected request')
+  } })
+  await settle()
+  assert.equal(typeof releaseUpload, 'function')
+  f.navigator.onLine = false
+  f.emitOffline()
+  f.navigator.onLine = true
+  releaseUpload()
+  await settle()
+  assert.equal(f.settings.googleDriveFileId, 'created-backup')
+  assert.equal(f.requests.length, 2)
+  assert.equal(f.alerts.length, 0)
+})
+
+test('a resumed offline startup cannot erase a concurrent manual sync error', async t => {
+  let releaseStartup
+  let downloads = 0
+  const f = setup(t, { fetch: async (_url, init) => {
+    if (init.method === 'PATCH') throw new Error('Startup upload failed')
+    if (++downloads === 1) return new Promise(resolve => { releaseStartup = () => resolve({ ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }) })
+    return { ok: false }
+  } })
+  await f.sync.sync({ force: true })
+  assert.match(f.sync.syncError.value ?? '', /Failed to download/i)
+  f.navigator.onLine = false
+  f.emitOffline()
+  f.navigator.onLine = true
+  releaseStartup()
+  await settle()
+  assert.equal(f.alerts.length, 0)
+  assert.match(f.sync.syncError.value ?? '', /Failed to download/i)
+  assert.equal(f.requests.filter(request => request.init.method === 'PATCH').length, 0)
+})
+
+test('a successful startup upload does not erase a concurrent manual sync error', async t => {
+  let releaseStartup
+  let downloads = 0
+  const f = setup(t, { fetch: async (_url, init) => {
+    if (init.method === 'PATCH') return { ok: true, json: async () => ({ id: 'backup-id' }) }
+    if (++downloads === 1) return new Promise(resolve => { releaseStartup = () => resolve({ ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }) })
+    return { ok: false }
+  } })
+  await f.sync.sync({ force: true })
+  assert.match(f.sync.syncError.value ?? '', /Failed to download/i)
+  releaseStartup()
+  await settle()
+  assert.equal(f.requests.filter(request => request.init.method === 'PATCH').length, 1)
+  assert.match(f.sync.syncError.value ?? '', /Failed to download/i)
+})
+
+test('an online startup upload failure keeps a concurrent manual error while reporting its own failure', async t => {
+  let releaseStartup
+  let downloads = 0
+  const f = setup(t, { fetch: async (_url, init) => {
+    if (init.method === 'PATCH') throw new Error('Startup upload failed')
+    if (++downloads === 1) return new Promise(resolve => { releaseStartup = () => resolve({ ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }) })
+    return { ok: false }
+  } })
+  await f.sync.sync({ force: true })
+  assert.match(f.sync.syncError.value ?? '', /Failed to download/i)
+  releaseStartup()
+  await settle()
+  assert.match(f.sync.syncError.value ?? '', /Failed to download/i)
+  assert.equal(f.alerts.length, 1)
+  assert.match(f.alerts[0], /Startup upload failed/)
+})
+
 test('a queued automatic sync cannot dismiss a manual conflict after startup detects newer data', async t => {
   let releaseStartup
   let downloads = 0

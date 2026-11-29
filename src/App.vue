@@ -9,7 +9,7 @@ import UpdateBanner from './components/UpdateBanner.vue'
 
 const settings = useSettingsStore()
 const { colorScheme, theme, googleDriveEnabled } = storeToRefs(settings)
-const { sync } = useGoogleSync()
+const { sync, syncError } = useGoogleSync()
 const schemes = ['scheme-pink', 'scheme-blue', 'scheme-green', 'scheme-purple', 'scheme-orange']
 
 // Track OS dark-mode preference so 'auto' reacts to changes
@@ -24,9 +24,13 @@ onMounted(async () => {
   // Keep this notification tied to the startup attempt, not the shared error ref.
   let wentOffline = false
   const onOffline = () => { wentOffline = true }
+  const isStartupOnline = () => !wentOffline && navigator.onLine
   window.addEventListener('offline', onOffline)
   try {
-    const error = await sync({ shouldReportError: () => !wentOffline && navigator.onLine })
+    const error = await sync({
+      shouldContinue: isStartupOnline,
+      shouldReportError: () => isStartupOnline() && !syncError.value,
+    })
     if (error && !wentOffline && navigator.onLine && googleDriveEnabled.value) {
       window.alert(`${error}\n\nGo to Settings → Backup & Sync → Sync Now.`)
     }

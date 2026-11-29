@@ -106,6 +106,7 @@ export function useGoogleSync() {
   async function syncOnce(options = {}) {
     if (!settings.googleDriveEnabled) return
     if (!navigator.onLine) return
+    const canContinue = () => !options.shouldContinue || options.shouldContinue()
     
     let token = accessToken.value
     if (!token) {
@@ -131,21 +132,25 @@ export function useGoogleSync() {
       let fileId = settings.googleDriveFileId
       if (!fileId) {
         let file = await drive.findBackupFile(token)
+        if (!canContinue()) return
         if (file) {
           fileId = file.id
           settings.updateSettings({ googleDriveFileId: fileId })
         } else {
           // No backup on drive, just upload local
-          if (!await upload(options)) {
+          if (!await upload(options, false)) {
             return navigator.onLine && settings.googleDriveEnabled ? expiredTokenMessage : undefined
           }
+          if (!canContinue()) return
           file = await drive.findBackupFile(token)
+          if (!canContinue()) return
           if (file) settings.updateSettings({ googleDriveFileId: file.id })
           return
         }
       }
 
       const remoteData = await drive.fetchDriveData(token, fileId)
+      if (!canContinue()) return
       const remoteTime = remoteData.exportedAt ? new Date(remoteData.exportedAt) : new Date(0)
       const localTime  = settings.lastSyncAt ? new Date(settings.lastSyncAt) : new Date(0)
 
@@ -166,7 +171,8 @@ export function useGoogleSync() {
         }
       } else {
         // Local is newer or equal, just upload
-        const uploaded = await upload(options)
+        const uploaded = await upload(options, false)
+        if (!canContinue()) return
         autoSync.value = true
         if (!uploaded) {
           return navigator.onLine && settings.googleDriveEnabled ? expiredTokenMessage : undefined
@@ -249,7 +255,7 @@ export function useGoogleSync() {
   /**
    * Upload current local state to Drive
    */
-  async function upload(options = {}) {
+  async function upload(options = {}, clearError = true) {
     if (!settings.googleDriveEnabled) return false
     if (!navigator.onLine) return false
     
@@ -260,7 +266,8 @@ export function useGoogleSync() {
     }
 
     isSyncing.value = true
-    syncError.value = null
+    // sync() already cleared its own error at the start; don't erase a newer one.
+    if (clearError) syncError.value = null
     try {
       const payload = {
         version: 1,
