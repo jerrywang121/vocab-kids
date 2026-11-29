@@ -127,6 +127,15 @@ async function finishStartup(fixture) {
   await settle()
 }
 
+function authorizeAs(token) {
+  globalThis.google = { accounts: { oauth2: {
+    revoke() {},
+    initTokenClient: ({ callback }) => ({
+      requestAccessToken: () => callback({ access_token: token, expires_in: 3600 }),
+    }),
+  } } }
+}
+
 test('startup sync uses the hydrated cached token and data without GIS or authentication', async t => {
   const f = setup(t)
   await finishStartup(f)
@@ -341,6 +350,304 @@ test('a backup created during an offline transition keeps its file ID without re
   await settle()
   assert.equal(f.settings.googleDriveFileId, 'created-backup')
   assert.equal(f.requests.length, 2)
+  assert.equal(f.alerts.length, 0)
+})
+
+test('a stale startup download cannot upload into a newly connected account', async t => {
+  let releaseOldDownload, releaseNewDownload
+  const f = setup(t, { fetch: async (url, init) => {
+    const auth = init.headers.Authorization
+    if (init.method === 'PATCH') return { ok: true, json: async () => ({ id: 'new-backup' }) }
+    if (url.includes('/drive/v3/files?q=')) return { ok: true, json: async () => ({ files: [{ id: 'new-backup', name: 'vocab-kids-backup.json' }] }) }
+    if (auth === 'Bearer cached-token') return new Promise(resolve => { releaseOldDownload = () => resolve({ ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }) })
+    return new Promise(resolve => { releaseNewDownload = () => resolve({ ok: true, json: async () => ({ exportedAt: '2025-01-01T00:00:00.000Z' }) }) })
+  } })
+  await f.sync.disconnect()
+  authorizeAs('new-account-token')
+  const connecting = f.sync.connect({ force: true })
+  await settle()
+  assert.equal(typeof releaseNewDownload, 'function')
+  releaseOldDownload()
+  await settle()
+  const uploadsBeforeNewDownload = f.requests.filter(request => request.init.method === 'PATCH')
+  releaseNewDownload()
+  await connecting
+  await settle()
+  assert.equal(uploadsBeforeNewDownload.length, 0)
+  assert.equal(f.sync.syncConflict.value?.remoteTime, '2025-01-01T00:00:00.000Z')
+  assert.equal(f.alerts.length, 0)
+})
+
+test('a stale startup completion cannot mark the new account sync idle', async t => {
+  let releaseOldDownload, releaseNewDownload
+  const f = setup(t, { fetch: async (url, init) => {
+    if (init.method === 'PATCH') return { ok: true, json: async () => ({ id: 'new-backup' }) }
+    if (url.includes('/drive/v3/files?q=')) return { ok: true, json: async () => ({ files: [{ id: 'new-backup', name: 'vocab-kids-backup.json' }] }) }
+    if (init.headers.Authorization === 'Bearer cached-token') return new Promise(resolve => { releaseOldDownload = () => resolve({ ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }) })
+    return new Promise(resolve => { releaseNewDownload = () => resolve({ ok: true, json: async () => ({ exportedAt: '2025-01-01T00:00:00.000Z' }) }) })
+  } })
+  await f.sync.disconnect()
+  authorizeAs('new-account-token')
+  const connecting = f.sync.connect({ force: true })
+  await settle()
+  releaseOldDownload()
+  await settle()
+  const syncingDuringNewDownload = f.sync.isSyncing.value
+  releaseNewDownload()
+  await connecting
+  assert.equal(syncingDuringNewDownload, true)
+})
+
+test('an immediate reconnect is not cleared by the preceding disconnect', async t => {
+  let releaseOldDownload
+  const f = setup(t, { fetch: async () => new Promise(resolve => {
+    releaseOldDownload = () => resolve({ ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) })
+  }) })
+  const disconnecting = f.sync.disconnect()
+  authorizeAs('new-account-token')
+  await f.sync.connect({ force: true, skipSync: true })
+  await disconnecting
+  releaseOldDownload()
+  await settle()
+  assert.equal(f.settings.googleDriveEnabled, true)
+  assert.equal(f.settings.googleAccessToken, 'new-account-token')
+  assert.equal(f.settings.googleDriveFileId, null)
+  assert.equal(f.settings.lastSyncAt, null)
+})
+
+test('a startup backup creation completing after disconnect cannot restore old metadata', async t => {
+  let releaseOldUpload
+  const f = setup(t, { fileId: null, fetch: async (url, init) => {
+    if (init.method === 'POST') return new Promise(resolve => { releaseOldUpload = () => resolve({ ok: true, json: async () => ({ id: 'old-backup' }) }) })
+    if (url.includes('/drive/v3/files?q=')) return { ok: true, json: async () => ({ files: [] }) }
+    throw new Error('Unexpected request')
+  } })
+  await settle()
+  assert.equal(typeof releaseOldUpload, 'function')
+  await f.sync.disconnect()
+  releaseOldUpload()
+  await settle()
+  assert.equal(f.settings.googleDriveEnabled, false)
+  assert.equal(f.settings.googleDriveFileId, null)
+  assert.equal(f.settings.lastSyncAt, null)
+  assert.equal(f.alerts.length, 0)
+})
+
+test('a late old-account creation cannot contaminate a reconnection in progress', async t => {
+  let releaseOldUpload, releaseNewSearch
+  const f = setup(t, { fileId: null, fetch: async (url, init) => {
+    if (init.method === 'POST') return new Promise(resolve => { releaseOldUpload = () => resolve({ ok: true, json: async () => ({ id: 'old-backup' }) }) })
+    if (url.includes('/drive/v3/files?q=') && init.headers.Authorization === 'Bearer cached-token') return { ok: true, json: async () => ({ files: [] }) }
+    if (url.includes('/drive/v3/files?q=')) return new Promise(resolve => { releaseNewSearch = () => resolve({ ok: true, json: async () => ({ files: [{ id: 'new-backup', name: 'vocab-kids-backup.json' }] }) }) })
+    return { ok: true, json: async () => ({ exportedAt: '2025-01-01T00:00:00.000Z' }) }
+  } })
+  await settle()
+  await f.sync.disconnect()
+  authorizeAs('new-account-token')
+  const connecting = f.sync.connect({ force: true })
+  await settle()
+  releaseOldUpload()
+  await settle()
+  const fileIdDuringSearch = f.settings.googleDriveFileId
+  const timeDuringSearch = f.settings.lastSyncAt
+  releaseNewSearch()
+  await connecting
+  assert.equal(fileIdDuringSearch, null)
+  assert.equal(timeDuringSearch, null)
+  assert.equal(f.settings.googleDriveFileId, 'new-backup')
+  assert.equal(f.sync.syncConflict.value?.remoteTime, '2025-01-01T00:00:00.000Z')
+})
+
+test('a late old-account upload failure cannot alert in a new connection', async t => {
+  let rejectOldUpload
+  const f = setup(t, { fileId: null, fetch: async (url, init) => {
+    if (init.method === 'POST') return new Promise((_resolve, reject) => { rejectOldUpload = reject })
+    if (url.includes('/drive/v3/files?q=')) return { ok: true, json: async () => ({ files: [] }) }
+    throw new Error('Unexpected request')
+  } })
+  await settle()
+  await f.sync.disconnect()
+  authorizeAs('new-account-token')
+  await f.sync.connect({ force: true, skipSync: true })
+  rejectOldUpload(new Error('Old upload failed'))
+  await settle()
+  assert.equal(f.settings.googleDriveEnabled, true)
+  assert.equal(f.sync.syncError.value, null)
+  assert.equal(f.alerts.length, 0)
+  assert.equal(f.settings.googleDriveFileId, null)
+  assert.equal(f.settings.lastSyncAt, null)
+})
+
+test('a stale startup download error cannot alert or replace the new connection state', async t => {
+  let rejectOldDownload, releaseNewDownload
+  const f = setup(t, { fetch: async (url, init) => {
+    if (url.includes('/drive/v3/files?q=')) return { ok: true, json: async () => ({ files: [{ id: 'new-backup', name: 'vocab-kids-backup.json' }] }) }
+    if (init.headers.Authorization === 'Bearer cached-token') return new Promise((_resolve, reject) => { rejectOldDownload = reject })
+    return new Promise(resolve => { releaseNewDownload = () => resolve({ ok: true, json: async () => ({ exportedAt: '2025-01-01T00:00:00.000Z' }) }) })
+  } })
+  await f.sync.disconnect()
+  authorizeAs('new-account-token')
+  const connecting = f.sync.connect({ force: true })
+  await settle()
+  rejectOldDownload(new Error('Old account failed'))
+  await settle()
+  const oldError = f.sync.syncError.value
+  const oldAlerts = [...f.alerts]
+  releaseNewDownload()
+  await connecting
+  assert.equal(oldError, null)
+  assert.deepEqual(oldAlerts, [])
+  assert.equal(f.sync.syncConflict.value?.remoteTime, '2025-01-01T00:00:00.000Z')
+})
+
+test('an authorization response started before disconnect cannot replace the reconnected account', async t => {
+  let resolveOldAuth
+  const f = setup(t, { expired: true })
+  globalThis.google = { accounts: { oauth2: {
+    revoke() {},
+    initTokenClient: ({ callback }) => ({ requestAccessToken: () => { resolveOldAuth = () => callback({ access_token: 'old-account-token', expires_in: 3600 }) } }),
+  } } }
+  const oldConnect = f.sync.connect({ force: true, skipSync: true })
+  await f.sync.disconnect()
+  authorizeAs('new-account-token')
+  await f.sync.connect({ force: true, skipSync: true })
+  resolveOldAuth()
+  await oldConnect
+  assert.equal(f.settings.googleAccessToken, 'new-account-token')
+  assert.equal(f.settings.googleDriveEnabled, true)
+})
+
+test('an autosync queued before disconnect does not run against a reconnected account', async t => {
+  let releaseOldDownload
+  const f = setup(t, { fetch: async (url, init) => {
+    if (url.includes('/drive/v3/files?q=')) return { ok: true, json: async () => ({ files: [{ id: 'new-backup', name: 'vocab-kids-backup.json' }] }) }
+    if (init.headers.Authorization === 'Bearer cached-token') return new Promise(resolve => { releaseOldDownload = () => resolve({ ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }) })
+    return { ok: true, json: async () => ({ exportedAt: '2025-01-01T00:00:00.000Z' }) }
+  } })
+  f.sync.autoSync.value = true
+  f.cards.cards.push({ id: 'pending-edit', word: 'edited' })
+  await nextTick()
+  const queued = f.timers.filter(timer => timer.delay === 5000)
+  assert.ok(queued.length > 0)
+  await f.sync.disconnect()
+  authorizeAs('new-account-token')
+  await f.sync.connect({ force: true })
+  await f.sync.resolveConflict('cancel')
+  releaseOldDownload()
+  await settle()
+  const before = f.requests.length
+  for (const timer of queued) timer.callback()
+  await settle()
+  assert.equal(f.requests.length, before)
+  assert.equal(f.sync.syncError.value, null)
+})
+
+test('a new connection can auto-sync while an old connection request remains pending', async t => {
+  let releaseOldDownload
+  const f = setup(t, { fetch: async (url, init) => {
+    if (init.headers.Authorization === 'Bearer cached-token') return new Promise(resolve => { releaseOldDownload = () => resolve({ ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }) })
+    if (url.includes('/drive/v3/files?q=')) return { ok: true, json: async () => ({ files: [] }) }
+    if (init.method === 'POST' || init.method === 'PATCH') return { ok: true, json: async () => ({ id: 'new-backup' }) }
+    return { ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }
+  } })
+  f.sync.autoSync.value = true
+  f.cards.cards.push({ id: 'old-edit', word: 'old' })
+  await nextTick()
+  for (const timer of f.timers.filter(timer => timer.delay === 5000)) timer.callback()
+  await settle()
+  await f.sync.disconnect()
+  authorizeAs('new-account-token')
+  await f.sync.connect({ force: true })
+  const timerCount = f.timers.length
+  f.cards.cards.push({ id: 'new-edit', word: 'new' })
+  await nextTick()
+  const newTimers = f.timers.slice(timerCount).filter(timer => timer.delay === 5000)
+  assert.ok(newTimers.length > 0)
+  for (const timer of newTimers) timer.callback()
+  await settle()
+  const newAccountPatches = f.requests.filter(request => request.init.method === 'PATCH' && request.init.headers.Authorization === 'Bearer new-account-token')
+  releaseOldDownload()
+  await settle()
+  assert.ok(newAccountPatches.length > 0)
+  const payload = JSON.parse(await newAccountPatches[0].init.body.get('file').text())
+  assert.equal(payload.cards.some(card => card.word === 'new'), true)
+})
+
+test('a new empty account is not left auto-sync suspended by the old account conflict', async t => {
+  const f = setup(t, { fetch: async (url, init) => {
+    if (init.headers.Authorization === 'Bearer cached-token') return { ok: true, json: async () => ({ exportedAt: '2025-01-01T00:00:00.000Z' }) }
+    if (url.includes('/drive/v3/files?q=')) return { ok: true, json: async () => ({ files: [] }) }
+    if (init.method === 'POST') return { ok: true, json: async () => ({ id: 'new-backup' }) }
+    throw new Error('Unexpected request')
+  } })
+  await settle()
+  assert.equal(f.sync.autoSync.value, false)
+  await f.sync.disconnect()
+  authorizeAs('new-account-token')
+  await f.sync.connect({ force: true })
+  assert.equal(f.settings.googleDriveFileId, 'new-backup')
+  assert.equal(f.sync.autoSync.value, true)
+})
+
+test('a pending startup upload failing offline preserves a concurrent manual error', async t => {
+  let rejectUpload
+  let downloads = 0
+  const f = setup(t, { fetch: async (_url, init) => {
+    if (init.method === 'PATCH') return new Promise((_resolve, reject) => { rejectUpload = reject })
+    if (++downloads === 1) return { ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }
+    return { ok: false }
+  } })
+  await settle()
+  await f.sync.sync({ force: true })
+  assert.match(f.sync.syncError.value ?? '', /Failed to download/i)
+  f.navigator.onLine = false
+  f.emitOffline()
+  rejectUpload(new Error('Offline upload failed'))
+  await settle()
+  assert.match(f.sync.syncError.value ?? '', /Failed to download/i)
+  assert.equal(f.alerts.length, 0)
+})
+
+test('a disconnected account cannot supply the timestamp used to sync a newly connected account', async t => {
+  let releaseOldDownload
+  const f = setup(t, { fetch: async (url, init) => {
+    if (init.method === 'PATCH') return { ok: true, json: async () => ({ id: 'new-backup' }) }
+    if (url.includes('/drive/v3/files?q=')) return { ok: true, json: async () => ({ files: [{ id: 'new-backup', name: 'vocab-kids-backup.json' }] }) }
+    if (init.headers.Authorization === 'Bearer cached-token') return new Promise(resolve => { releaseOldDownload = () => resolve({ ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }) })
+    return { ok: true, json: async () => ({ exportedAt: '2020-01-01T00:00:00.000Z' }) }
+  } })
+  await f.sync.disconnect()
+  authorizeAs('new-account-token')
+  await f.sync.connect({ force: true })
+  const newConflict = f.sync.syncConflict.value
+  const newUploads = f.requests.filter(request => request.init.method === 'PATCH')
+  releaseOldDownload()
+  await settle()
+  assert.equal(newUploads.length, 0)
+  assert.equal(newConflict?.remoteTime, '2020-01-01T00:00:00.000Z')
+  assert.equal(f.sync.syncConflict.value?.remoteTime, '2020-01-01T00:00:00.000Z')
+})
+
+test('same-account token renewal does not invalidate a pending startup sync', async t => {
+  let releaseOldDownload, releaseManualDownload
+  const f = setup(t, { fetch: async (_url, init) => {
+    if (init.method === 'PATCH') return { ok: true, json: async () => ({ id: 'backup-id' }) }
+    if (init.headers.Authorization === 'Bearer cached-token') return new Promise(resolve => { releaseOldDownload = () => resolve({ ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }) })
+    return new Promise(resolve => { releaseManualDownload = () => resolve({ ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }) })
+  } })
+  f.settings.updateSettings({ googleTokenExpiresAt: Date.now() - 1 })
+  authorizeAs('renewed-same-account-token')
+  const manual = f.sync.sync({ force: true })
+  await settle()
+  assert.equal(typeof releaseManualDownload, 'function')
+  releaseOldDownload()
+  await settle()
+  const uploaded = f.requests.filter(request => request.init.method === 'PATCH')
+  releaseManualDownload()
+  await manual
+  assert.equal(uploaded.length, 1)
+  assert.equal(uploaded[0].init.headers.Authorization, 'Bearer renewed-same-account-token')
+  assert.match(uploaded[0].url, /backup-id/)
   assert.equal(f.alerts.length, 0)
 })
 
