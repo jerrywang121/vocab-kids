@@ -6,7 +6,7 @@ import { createRenderer, effectScope, nextTick, ssrContextKey } from 'vue'
 import { createServer } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
-let server, App, useGoogleSync, useSettingsStore
+let server, App, useGoogleSync, useSettingsStore, useCardsStore
 
 before(async () => {
   server = await createServer({
@@ -30,6 +30,7 @@ before(async () => {
   ;({ default: App } = await server.ssrLoadModule('/src/App.vue'))
   ;({ useGoogleSync } = await server.ssrLoadModule('/src/composables/useGoogleSync.js'))
   ;({ useSettingsStore } = await server.ssrLoadModule('/src/stores/useSettingsStore.js'))
+  ;({ useCardsStore } = await server.ssrLoadModule('/src/stores/useCardsStore.js'))
   // Vite's SSR loader compiles the template for SSR; keep the real setup/mount lifecycle.
   App.render = () => null
 })
@@ -99,7 +100,7 @@ function setup(t, options = {}) {
   const saved = new Map([
     ['vocab-settings', JSON.stringify({
       googleDriveEnabled: options.enabled !== false,
-      googleDriveFileId: 'backup-id',
+      googleDriveFileId: options.fileId === undefined ? 'backup-id' : options.fileId,
       googleAccessToken: 'cached-token',
       googleTokenExpiresAt: options.expired ? Date.now() - 1000 : Date.now() + 60_000,
       lastSyncAt: '2024-01-01T00:00:00.000Z',
@@ -118,7 +119,7 @@ function setup(t, options = {}) {
   const scope = effectScope()
   const sync = scope.run(() => useGoogleSync())
   t.after(() => { scope.stop(); app.unmount() })
-  return { alerts, requests, timers, navigator, sync, settings: useSettingsStore(), authRequests: () => authRequests, emitOffline: () => listeners.get('offline')?.() }
+  return { alerts, requests, timers, navigator, sync, settings: useSettingsStore(), cards: useCardsStore(), authRequests: () => authRequests, emitOffline: () => listeners.get('offline')?.() }
 }
 
 async function finishStartup(fixture) {
@@ -181,6 +182,7 @@ test('losing connectivity during startup fails silently', async t => {
   await finishStartup(f)
   assert.equal(f.requests.length, 1)
   assert.equal(f.alerts.length, 0)
+  assert.equal(f.sync.syncError.value, null)
 })
 
 test('startup does nothing when Drive is not configured', async t => {
@@ -247,4 +249,130 @@ test('a brief offline transition during an in-flight startup failure stays silen
   failDownload()
   await settle()
   assert.equal(f.alerts.length, 0)
+  assert.equal(f.sync.syncError.value, null)
+})
+
+test('startup upload failure after disconnect does not leave a Settings error', async t => {
+  const f = setup(t, { fetch: async (_url, init, navigator) => {
+    if (init.method === 'PATCH') { navigator.onLine = false; throw new Error('Upload lost') }
+    return { ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }
+  } })
+  await finishStartup(f)
+  assert.equal(f.requests.length, 2)
+  assert.equal(f.alerts.length, 0)
+  assert.equal(f.sync.syncError.value, null)
+})
+
+test('silencing an offline startup failure preserves a concurrent manual error', async t => {
+  let rejectStartup
+  let downloads = 0
+  const f = setup(t, { fetch: async () => {
+    if (++downloads === 1) return new Promise((_resolve, reject) => { rejectStartup = reject })
+    return { ok: false }
+  } })
+  await f.sync.sync({ force: true })
+  assert.match(f.sync.syncError.value ?? '', /Failed to download/i)
+  f.navigator.onLine = false
+  f.emitOffline()
+  rejectStartup(new Error('Startup network lost'))
+  await settle()
+  assert.equal(f.alerts.length, 0)
+  assert.match(f.sync.syncError.value ?? '', /Failed to download/i)
+})
+
+test('a queued automatic sync cannot dismiss a manual conflict after startup detects newer data', async t => {
+  let releaseStartup
+  let downloads = 0
+  const remote = { exportedAt: '2025-01-01T00:00:00.000Z' }
+  const f = setup(t, { fetch: async () => {
+    if (++downloads === 1) return new Promise(resolve => { releaseStartup = () => resolve({ ok: true, json: async () => remote }) })
+    return { ok: true, json: async () => remote }
+  } })
+  f.sync.autoSync.value = true
+  f.cards.cards.push({ id: 'new-card', word: 'edited' })
+  await nextTick()
+  const queued = f.timers.filter(timer => timer.delay === 5000)
+  assert.ok(queued.length > 0)
+  releaseStartup()
+  await settle()
+  assert.equal(f.sync.autoSync.value, false)
+  await f.sync.sync({ force: true })
+  assert.equal(f.sync.syncConflict.value?.remoteTime, '2025-01-01T00:00:00.000Z')
+  for (const timer of queued) timer.callback()
+  await settle()
+  assert.equal(f.sync.syncConflict.value?.remoteTime, '2025-01-01T00:00:00.000Z')
+  assert.equal(f.requests.length, 2)
+})
+
+test('an automatic sync waiting for startup stops when startup finds newer remote data', async t => {
+  let releaseStartup
+  const remote = { exportedAt: '2025-01-01T00:00:00.000Z' }
+  const f = setup(t, { fetch: async () => new Promise(resolve => {
+    releaseStartup = () => resolve({ ok: true, json: async () => remote })
+  }) })
+  f.sync.autoSync.value = true
+  f.cards.cards.push({ id: 'new-card', word: 'edited' })
+  await nextTick()
+  for (const timer of f.timers.filter(timer => timer.delay === 5000)) timer.callback()
+  await settle()
+  assert.equal(f.requests.length, 1)
+  releaseStartup()
+  await settle()
+  assert.equal(f.requests.length, 1)
+  assert.equal(f.sync.autoSync.value, false)
+  assert.match(f.sync.syncError.value ?? '', /Newer data/i)
+})
+
+test('an edit during startup backup discovery cannot create duplicate Drive backups', async t => {
+  let releaseStartupSearch
+  const uploads = []
+  let searches = 0
+  const f = setup(t, { fileId: null, fetch: async (url, init) => {
+    if (init.method === 'POST') return new Promise(resolve => { uploads.push(resolve) })
+    if (url.includes('/drive/v3/files?q=')) {
+      if (++searches === 1) return new Promise(resolve => { releaseStartupSearch = () => resolve({ ok: true, json: async () => ({ files: [] }) }) })
+      return { ok: true, json: async () => ({ files: [] }) }
+    }
+    return { ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }
+  } })
+  f.sync.autoSync.value = true
+  f.cards.cards.push({ id: 'new-card', word: 'edited' })
+  await nextTick()
+  const queued = f.timers.filter(timer => timer.delay === 5000)
+  assert.ok(queued.length > 0)
+  for (const timer of queued) timer.callback()
+  await settle()
+  releaseStartupSearch()
+  await settle()
+  const postCount = f.requests.filter(request => request.init.method === 'POST').length
+  for (const resolve of uploads) resolve({ ok: true, json: async () => ({ id: 'created-backup' }) })
+  await settle()
+  assert.equal(postCount, 1)
+  assert.equal(f.requests.filter(request => request.init.method === 'POST').length, 1)
+  assert.equal(f.settings.googleDriveFileId, 'created-backup')
+})
+
+test('an edit during startup upload is synced afterwards rather than dropped or uploaded concurrently', async t => {
+  let releaseStartupUpload
+  const uploadedCards = []
+  const f = setup(t, { fetch: async (_url, init) => {
+    if (init.method === 'PATCH') {
+      uploadedCards.push(JSON.parse(await init.body.get('file').text()).cards.map(card => card.word))
+      if (uploadedCards.length === 1) return new Promise(resolve => { releaseStartupUpload = () => resolve({ ok: true, json: async () => ({ id: 'backup-id' }) }) })
+      return { ok: true, json: async () => ({ id: 'backup-id' }) }
+    }
+    return { ok: true, json: async () => ({ exportedAt: '2024-01-01T00:00:00.000Z' }) }
+  } })
+  await settle()
+  assert.deepEqual(uploadedCards, [['hydrated']])
+  f.sync.autoSync.value = true
+  f.cards.cards.push({ id: 'new-card', word: 'edited' })
+  await nextTick()
+  for (const timer of f.timers.filter(timer => timer.delay === 5000)) timer.callback()
+  await settle()
+  const uploadsBeforeCompletion = uploadedCards.length
+  releaseStartupUpload()
+  await settle()
+  assert.equal(uploadsBeforeCompletion, 1)
+  assert.deepEqual(uploadedCards, [['hydrated'], ['hydrated', 'edited']])
 })

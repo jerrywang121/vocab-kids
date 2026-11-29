@@ -26,7 +26,7 @@ onMounted(async () => {
   const onOffline = () => { wentOffline = true }
   window.addEventListener('offline', onOffline)
   try {
-    const error = await sync()
+    const error = await sync({ shouldReportError: () => !wentOffline && navigator.onLine })
     if (error && !wentOffline && navigator.onLine && googleDriveEnabled.value) {
       window.alert(`${error}\n\nGo to Settings → Backup & Sync → Sync Now.`)
     }
@@ -65,4 +65,3 @@ const { needRefresh, dismissed, updateVersion, applyUpdate, dismissUpdate } = us
   />
   <RouterView />
 </template>
-

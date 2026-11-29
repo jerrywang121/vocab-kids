@@ -9,6 +9,8 @@ import * as drive from '../api/googleDrive'
 const isSyncing = ref(false)
 const syncError = ref(null)
 const syncConflict = ref(null) // { remoteData, remoteTime, localTime }
+const activeSyncs = new Set()
+let autoSyncQueued = false
 
 const autoSync = ref(true)
 
@@ -94,14 +96,21 @@ export function useGoogleSync() {
    * Main sync entry point: Check for conflicts then merge/upload
    * Returns this attempt's error message, if any, in addition to the shared error state.
    */
-  async function sync(options = {}) {
+  function sync(options = {}) {
+    const attempt = syncOnce(options)
+    activeSyncs.add(attempt)
+    attempt.then(() => activeSyncs.delete(attempt), () => activeSyncs.delete(attempt))
+    return attempt
+  }
+
+  async function syncOnce(options = {}) {
     if (!settings.googleDriveEnabled) return
     if (!navigator.onLine) return
     
     let token = accessToken.value
     if (!token) {
       if (!options.force) {
-        syncError.value = expiredTokenMessage
+        reportSyncError(expiredTokenMessage, options)
         return expiredTokenMessage
       }
       try {
@@ -127,7 +136,7 @@ export function useGoogleSync() {
           settings.updateSettings({ googleDriveFileId: fileId })
         } else {
           // No backup on drive, just upload local
-          if (!await upload()) {
+          if (!await upload(options)) {
             return navigator.onLine && settings.googleDriveEnabled ? expiredTokenMessage : undefined
           }
           file = await drive.findBackupFile(token)
@@ -146,7 +155,7 @@ export function useGoogleSync() {
         if (!options.force){
           // not force sync, e.g. auto sync, just show error message
           const error = "Newer data was found on Google Drive:" + new Date(remoteTime).toLocaleString() + ". Auto-Sync suspended!"
-          syncError.value = error
+          reportSyncError(error, options)
           autoSync.value = false
           return error
         }
@@ -157,14 +166,14 @@ export function useGoogleSync() {
         }
       } else {
         // Local is newer or equal, just upload
-        const uploaded = await upload()
+        const uploaded = await upload(options)
         autoSync.value = true
         if (!uploaded) {
           return navigator.onLine && settings.googleDriveEnabled ? expiredTokenMessage : undefined
         }
       }
     } catch (err) {
-      syncError.value = err.message
+      reportSyncError(err.message, options)
       console.error('Sync error:', err)
       return err.message || 'Google Drive sync failed.'
     } finally {
@@ -233,16 +242,20 @@ export function useGoogleSync() {
     }
   }
 
+  function reportSyncError(message, options = {}) {
+    if (!options.shouldReportError || options.shouldReportError()) syncError.value = message
+  }
+
   /**
    * Upload current local state to Drive
    */
-  async function upload() {
+  async function upload(options = {}) {
     if (!settings.googleDriveEnabled) return false
     if (!navigator.onLine) return false
     
     let token = accessToken.value
     if (!token) {
-      syncError.value = expiredTokenMessage
+      reportSyncError(expiredTokenMessage, options)
       return false
     }
 
@@ -270,7 +283,7 @@ export function useGoogleSync() {
       settings.updateSettings({ lastSyncAt: payload.exportedAt })
       return true
     } catch (err) {
-      syncError.value = err.message
+      reportSyncError(err.message, options)
       console.error('Upload error:', err)
       throw err 
     } finally {
@@ -304,6 +317,19 @@ export function useGoogleSync() {
   // ── Auto-Sync Watchers ─────────────────────────────────────────────────────
   let uploadTimeout = null
 
+  async function runScheduledSync() {
+    if (autoSyncQueued) return
+    autoSyncQueued = true
+    try {
+      // Wait for earlier attempts before searching for or creating a backup.
+      while (activeSyncs.size) await Promise.allSettled([...activeSyncs])
+    } finally {
+      autoSyncQueued = false
+    }
+    if (!settings.googleDriveEnabled || syncConflict.value || !autoSync.value) return
+    await sync()
+  }
+
   function scheduleUpload() {
     if (!settings.googleDriveEnabled || syncConflict.value || !autoSync.value) return
 
@@ -316,7 +342,8 @@ export function useGoogleSync() {
 
     if (uploadTimeout) clearTimeout(uploadTimeout)
     uploadTimeout = setTimeout(() => {
-      sync().catch(() => {}) 
+      if (!settings.googleDriveEnabled || syncConflict.value || !autoSync.value) return
+      runScheduledSync().catch(() => {})
     }, 5000) // Debounce 5 seconds for auto-sync
   }
 
